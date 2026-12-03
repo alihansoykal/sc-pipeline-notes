@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Semiconductor Mapping Pipeline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap">
+<style>:root{box-sizing:border-box}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
+<style>
+/* Layout: a process traveler. One overview "map" view plus one detail view per stage, routed by #hash. Main lane = production steps, lower lane = checks. */
+:root{
+  --bg:#f5f7f8; --surface:#ffffff; --fg:#17212b; --muted:#56636f; --line:#d5dde3;
+  --accent:#0e6e73; --accent-soft:#e1f0f0; --ask:#b8640a; --ask-soft:#fbefdf;
+  --opt:#6b7480; --opt-soft:#eceff2;
+  --supc:#0e6e73; --supn:#2d5b9a; --ah:#7a4fa0; --paper:#4f6b2c; --claude:#8a5a12;
+  --font-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-head:"IBM Plex Sans Condensed","IBM Plex Sans",system-ui,sans-serif;
+  --font-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#11171c; --surface:#18212a; --fg:#e4eaee; --muted:#9aa8b4; --line:#2c3a46;
+  --accent:#4fb8bc; --accent-soft:#163236; --ask:#f0a24a; --ask-soft:#3a2a16;
+  --opt:#9aa3ad; --opt-soft:#232c35;
+  --supc:#4fb8bc; --supn:#7fa8e6; --ah:#b993dc; --paper:#9cc16a; --claude:#e0ad5c; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#11171c; --surface:#18212a; --fg:#e4eaee; --muted:#9aa8b4; --line:#2c3a46;
+  --accent:#4fb8bc; --accent-soft:#163236; --ask:#f0a24a; --ask-soft:#3a2a16;
+  --opt:#9aa3ad; --opt-soft:#232c35;
+  --supc:#4fb8bc; --supn:#7fa8e6; --ah:#b993dc; --paper:#9cc16a; --claude:#e0ad5c; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:15px;line-height:1.55}
+.wrap{max-width:1120px;margin:0 auto;padding-block:28px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1,h2,h3{font-family:var(--font-head);text-wrap:balance;line-height:1.2;margin:0}
+h1{font-size:2rem;font-weight:600}
+h2{font-size:1.35rem;font-weight:600}
+h3{font-size:1.05rem;font-weight:600}
+p{margin:0}
+.prose{max-width:68ch}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.eyebrow{font-family:var(--font-mono);font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.stack{display:flex;flex-direction:column;gap:14px}
+.section{display:flex;flex-direction:column;gap:16px;padding-top:36px}
+header.top{display:flex;flex-direction:column;gap:10px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.status{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:.72rem;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:var(--surface);white-space:nowrap}
+.thesis{font-size:1.15rem;max-width:70ch}
+nav.views{display:flex;flex-wrap:wrap;gap:6px;padding-top:14px}
+nav.views a{font-size:.85rem;text-decoration:none;color:var(--fg);padding:4px 10px;border-radius:6px;border:1px solid var(--line);background:var(--surface)}
+nav.views a[aria-current="page"]{background:var(--accent);color:var(--surface);border-color:var(--accent)}
+/* origin badges */
+.b{display:inline-block;font-family:var(--font-mono);font-size:.68rem;font-weight:500;padding:1px 6px;border-radius:4px;border:1px solid currentColor;white-space:nowrap;vertical-align:1px}
+.b.supc{color:var(--supc)} .b.supn{color:var(--supn)} .b.ah{color:var(--ah)} .b.paper{color:var(--paper)} .b.claude{color:var(--claude)}
+.b.ask{color:var(--ask);background:var(--ask-soft)} .b.opt{color:var(--opt);background:var(--opt-soft)} .b.core{color:var(--accent);background:var(--accent-soft)}
+.legend{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:.85rem;color:var(--muted)}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+/* diagram */
+.diagram{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px}
+.diagram svg{display:block;width:100%;min-width:860px;height:auto}
+.diagram text{font-family:var(--font-body);fill:var(--fg)}
+.diagram .t-title{font-family:var(--font-head);font-weight:600;font-size:17px}
+.diagram .t-small{font-size:12.5px;fill:var(--muted)}
+.diagram .t-mono{font-family:var(--font-mono);font-size:11px;fill:var(--muted)}
+.diagram .t-edge{font-size:11.5px;fill:var(--muted);font-style:italic}
+.diagram .box{fill:var(--surface);stroke:var(--accent);stroke-width:1.6}
+.diagram .box-out{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2}
+.diagram .box-check{fill:var(--bg);stroke:var(--fg);stroke-width:1.2;stroke-dasharray:0}
+.diagram .lane{fill:none;stroke:var(--line);stroke-width:1;stroke-dasharray:4 4}
+.diagram .arrow{stroke:var(--accent);stroke-width:1.8;fill:none}
+.diagram .arrow-check{stroke:var(--muted);stroke-width:1.4;fill:none;stroke-dasharray:5 4}
+.diagram .dot{fill:var(--ask)}
+.diagram .ah{fill:var(--accent)} .diagram .ahc{fill:var(--muted)}
+.diagram .subpill{fill:var(--surface);stroke:var(--line)}
+.diagram a:hover .box,.diagram a:focus .box,.diagram a:hover .box-check,.diagram a:focus .box-check,.diagram a:hover .box-out{stroke-width:3}
+/* stage cards */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.card{display:flex;flex-direction:column;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;text-decoration:none;color:var(--fg);min-width:0}
+.card:hover{border-color:var(--accent)}
+.card .meta{display:flex;flex-wrap:wrap;gap:6px}
+.card p{color:var(--muted);font-size:.9rem}
+/* insights */
+.insights{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.insight{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.insight .so{font-size:.88rem;color:var(--muted)}
+.insight .then{font-size:.92rem;border-top:1px solid var(--line);padding-top:8px}
+.insight .then b{font-family:var(--font-mono);font-size:.72rem;color:var(--accent);letter-spacing:.04em;text-transform:uppercase;margin-right:6px}
+/* questions */
+.qlist{display:flex;flex-direction:column;gap:10px;counter-reset:q}
+.q{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;background:var(--ask-soft);border:1px solid var(--line);border-left:3px solid var(--ask);border-radius:6px;padding:12px 14px}
+.q::before{counter-increment:q;content:counter(q);font-family:var(--font-mono);font-weight:500;color:var(--ask);grid-row:span 3}
+.q .who{font-size:.8rem;color:var(--muted)}
+.q .lean{font-size:.88rem;color:var(--fg)}
+/* tables */
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-family:var(--font-mono);font-weight:500;font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);background:var(--bg)}
+tr:last-child td{border-bottom:0}
+td.nw{white-space:nowrap}
+.refs{font-family:var(--font-mono);font-size:.74rem;color:var(--muted)}
+/* detail views */
+.detail-head{display:flex;flex-direction:column;gap:8px;padding-top:28px}
+.two{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px}
+@media (max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.steps{margin:0;padding-left:1.3em;display:flex;flex-direction:column;gap:8px}
+.steps li{padding-left:4px}
+ul.plain{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:6px}
+.callout{border-left:3px solid var(--ask);background:var(--ask-soft);padding:10px 14px;border-radius:0 6px 6px 0;display:flex;flex-direction:column;gap:6px}
+.callout.optbox{border-left-color:var(--opt);background:var(--opt-soft)}
+.callout.why{border-left-color:var(--accent);background:var(--accent-soft)}
+.out{font-family:var(--font-mono);font-size:.8rem;background:var(--bg);border:1px dashed var(--line);border-radius:6px;padding:8px 10px}
+.pager{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:28px;border-top:1px solid var(--line);margin-top:28px}
+.pager a{text-decoration:none;font-size:.9rem}
+.timeline{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.phase{background:var(--surface);border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:6px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.phase .when{font-family:var(--font-mono);font-size:.75rem;color:var(--muted)}
+.phase ul{margin:0;padding-left:1.1em;font-size:.88rem;display:flex;flex-direction:column;gap:4px}
+.phase.mit{border-top-color:var(--ask)}
+footer{padding-top:40px;color:var(--muted);font-size:.82rem}
+.num{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:no-preference){.view{animation:fade .18s ease-out}@keyframes fade{from{opacity:.6}to{opacity:1}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">Discussion draft · 3 Dec 2026 · Alihan Soykal (TUM, Chair of TIM)</div>
+  <h1>Semiconductor Mapping Pipeline</h1>
+  <p class="thesis">A plan for turning patent text into a sub-technology × country map of semiconductor capabilities with an LLM, and for testing how much the LLM's errors change what the map says.</p>
+  <div class="status">
+    <span class="pill">Plan for discussion, not proposal text</span>
+    <span class="pill">Built from 26 papers, 155 recommendations</span>
+    <span class="pill">PATSTAT 2024 Spring · DOCDB families · 2015–2021</span>
+  </div>
+  <nav class="views" aria-label="Views">
+    <a href="#overview">Overview</a>
+    <a href="#candidate-set">1 Candidate set</a>
+    <a href="#taxonomy">2 Taxonomy</a>
+    <a href="#classification">3 LLM classification</a>
+    <a href="#country">4 Country</a>
+    <a href="#gold-sample">5 Gold sample</a>
+    <a href="#evaluation">6 Evaluation and map</a>
+    <a href="#reporting">7 Reporting and cost</a>
+    <a href="#questions">Questions</a>
+    <a href="#timeline">Timeline</a>
+  </nav>
+</header>
+
+<!-- ============ OVERVIEW ============ -->
+<main>
+<section class="view" data-view="overview">
+  <div class="section">
+    <div class="stack prose">
+      <h2>The map</h2>
+      <p>The top lane produces the map. The bottom lane checks it: a hand-coded random sample is used both to measure the LLM's errors and to correct the map for them. Click any box for details.</p>
+    </div>
+    <div class="legend" aria-label="Legend">
+      <span><span class="b supc">SUP-C</span> asked for or suggested by Constanze</span>
+      <span><span class="b supn">SUP-N</span> by Nathan</span>
+      <span><span class="b ah">AH</span> my own decision</span>
+      <span><span class="b paper">PAPER</span> recommended in the literature</span>
+      <span><span class="b claude">CLAUDE</span> AI-assisted suggestion, to be checked</span>
+      <span><span class="b ask">INPUT</span> where I would like your view</span>
+      <span><span class="b opt">OPTIONAL</span> only if time allows</span>
+    </div>
+    <div class="diagram" role="img" aria-label="Pipeline diagram: candidate set, taxonomy, LLM classification, country assignment and capability map in the top lane; gold sample and evaluation in the bottom lane, feeding a bias correction into the map.">
+      <svg viewBox="0 0 1100 470" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="arc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ahc" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+        <text class="t-mono" x="12" y="20">PRODUCTION LANE</text>
+        <text class="t-mono" x="12" y="282">CHECK LANE</text>
+        <rect class="lane" x="4" y="266" width="1092" height="196" rx="8"/>
+
+        <!-- main lane boxes: x = 12, 232, 452, 672, 892 ; w = 196 -->
+        <a href="#candidate-set"><rect class="box" x="12" y="34" width="196" height="150" rx="8"/>
+          <text class="t-mono" x="26" y="56">1 · S1</text>
+          <text class="t-title" x="26" y="80">Candidate set</text>
+          <text class="t-small" x="26" y="104">Recall-first set of</text>
+          <text class="t-small" x="26" y="121">patent families: classes</text>
+          <text class="t-small" x="26" y="138">+ sourced keywords</text>
+          <text class="t-small" x="26" y="166">357k core + new layers</text>
+          <circle class="dot" cx="192" cy="50" r="6"/></a>
+        <a href="#taxonomy"><rect class="box" x="232" y="34" width="196" height="150" rx="8"/>
+          <text class="t-mono" x="246" y="56">2 · S2</text>
+          <text class="t-title" x="246" y="80">Taxonomy and codebook</text>
+          <text class="t-small" x="246" y="104">Value-chain stage →</text>
+          <text class="t-small" x="246" y="121">sub-technology, plus</text>
+          <text class="t-small" x="246" y="138">critical-material tags</text>
+          <text class="t-small" x="246" y="166">one codebook for all</text>
+          <circle class="dot" cx="412" cy="50" r="6"/></a>
+        <a href="#classification"><rect class="box" x="452" y="34" width="196" height="150" rx="8"/>
+          <text class="t-mono" x="466" y="56">3 · S3</text>
+          <text class="t-title" x="466" y="80">LLM classification</text>
+          <text class="t-small" x="466" y="104">Title + abstract only,</text>
+          <text class="t-small" x="466" y="121">JSON labels, repeated</text>
+          <text class="t-small" x="466" y="138">runs, consistency score</text>
+          <text class="t-small" x="466" y="166">open model + API model</text>
+          <circle class="dot" cx="632" cy="50" r="6"/></a>
+        <a href="#country"><rect class="box" x="672" y="34" width="196" height="150" rx="8"/>
+          <text class="t-mono" x="686" y="56">4 · S5</text>
+          <text class="t-title" x="686" y="80">Country assignment</text>
+          <text class="t-small" x="686" y="104">Applicant country per</text>
+          <text class="t-small" x="686" y="121">family; priority office</text>
+          <text class="t-small" x="686" y="138">fallback for CN</text>
+          <text class="t-small" x="686" y="166">never office of filing</text></a>
+        <a href="#evaluation"><rect class="box-out" x="892" y="34" width="196" height="150" rx="8"/>
+          <text class="t-mono" x="906" y="56">OUTPUT · S6</text>
+          <text class="t-title" x="906" y="80">Capability map</text>
+          <text class="t-small" x="906" y="104">Sub-technology ×</text>
+          <text class="t-small" x="906" y="121">country shares, with</text>
+          <text class="t-small" x="906" y="138">corrected values and</text>
+          <text class="t-small" x="906" y="155">error bands</text></a>
+
+        <path class="arrow" d="M208,109 L229,109" marker-end="url(#ar)"/>
+        <path class="arrow" d="M428,109 L449,109" marker-end="url(#ar)"/>
+        <path class="arrow" d="M648,109 L669,109" marker-end="url(#ar)"/>
+        <path class="arrow" d="M868,109 L889,109" marker-end="url(#ar)"/>
+
+        <!-- check lane -->
+        <a href="#gold-sample"><rect class="box-check" x="122" y="300" width="330" height="140" rx="8"/>
+          <text class="t-mono" x="138" y="322">5 · S4</text>
+          <text class="t-title" x="138" y="346">Gold sample (hand-coded)</text>
+          <text class="t-small" x="138" y="370">600 families, 6 countries × 100, random</text>
+          <text class="t-small" x="138" y="387">with known weights; two blind coders;</text>
+          <text class="t-small" x="138" y="404">dev set kept apart from test set</text>
+          <text class="t-small" x="138" y="426">status: paused until sign-off</text>
+          <circle class="dot" cx="436" cy="316" r="6"/></a>
+        <a href="#evaluation"><rect class="box-check" x="560" y="300" width="528" height="140" rx="8"/>
+          <text class="t-mono" x="576" y="322">6 · S4 S6</text>
+          <text class="t-title" x="576" y="346">Evaluation and bias correction</text>
+          <rect class="subpill" x="576" y="362" width="156" height="58" rx="6"/>
+          <text class="t-small" x="586" y="384" style="fill:var(--fg)">Reliability</text>
+          <text class="t-small" x="586" y="404">stable across runs?</text>
+          <rect class="subpill" x="742" y="362" width="156" height="58" rx="6"/>
+          <text class="t-small" x="752" y="384" style="fill:var(--fg)">Validity</text>
+          <text class="t-small" x="752" y="404">right vs gold labels?</text>
+          <rect class="subpill" x="908" y="362" width="168" height="58" rx="6"/>
+          <text class="t-small" x="918" y="384" style="fill:var(--fg)">Effect on conclusions</text>
+          <text class="t-small" x="918" y="404">does the map change?</text>
+          <circle class="dot" cx="1072" cy="316" r="6"/></a>
+
+        <!-- check edges -->
+        <path class="arrow-check" d="M80,184 L80,370 L119,370" marker-end="url(#arc)"/>
+        <text class="t-edge" x="20" y="232">random draw,</text>
+        <text class="t-edge" x="20" y="247">known weights</text>
+        <path class="arrow-check" d="M330,184 L330,297" marker-end="url(#arc)"/>
+        <text class="t-edge" x="338" y="236">same codebook</text>
+        <path class="arrow-check" d="M550,184 L550,240 L700,240 L700,297" marker-end="url(#arc)"/>
+        <text class="t-edge" x="558" y="232">LLM labels</text>
+        <path class="arrow-check" d="M452,370 L557,370" marker-end="url(#arc)"/>
+        <text class="t-edge" x="462" y="362">human labels</text>
+        <path class="arrow" d="M990,297 L990,187" marker-end="url(#ar)"/>
+        <text class="t-edge" x="998" y="236">correction +</text>
+        <text class="t-edge" x="998" y="251">error bands</text>
+        <text class="t-mono" x="16" y="458">● orange dot = input wanted</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <a class="card" href="#candidate-set"><span class="eyebrow">1 · register S1</span><h3>Candidate set</h3><p>Which patents count as "semiconductor" at all. Layered class and keyword rules, checked by reading a sample.</p><div class="meta"><span class="b supc">SUP-C</span><span class="b ask">INPUT</span></div></a>
+      <a class="card" href="#taxonomy"><span class="eyebrow">2 · register S2</span><h3>Taxonomy and codebook</h3><p>Two-level value-chain classes with material tags. The coding guide doubles as the prompt.</p><div class="meta"><span class="b ah">AH</span><span class="b supc">SUP-C</span><span class="b ask">INPUT</span></div></a>
+      <a class="card" href="#classification"><span class="eyebrow">3 · register S3</span><h3>LLM classification</h3><p>Prompt developed on a separate dev set, run on the whole set with repeat runs and a frozen audit set.</p><div class="meta"><span class="b paper">PAPER</span><span class="b ask">INPUT</span></div></a>
+      <a class="card" href="#country"><span class="eyebrow">4 · register S5</span><h3>Country assignment</h3><p>Applicant country per family, with a tested fallback for Chinese filings; parent and inventor country as robustness.</p><div class="meta"><span class="b paper">PAPER</span><span class="b claude">CLAUDE</span></div></a>
+      <a class="card" href="#gold-sample"><span class="eyebrow">5 · register S4</span><h3>Gold sample</h3><p>600 families coded by two people. It measures error and is the input to the correction.</p><div class="meta"><span class="b ah">AH</span><span class="b ask">INPUT</span></div></a>
+      <a class="card" href="#evaluation"><span class="eyebrow">6 · register S4 S6</span><h3>Evaluation and map</h3><p>Reliability, validity and effect on conclusions, plus the exploratory country-error test.</p><div class="meta"><span class="b ah">AH</span><span class="b paper">PAPER</span><span class="b ask">INPUT</span></div></a>
+      <a class="card" href="#reporting"><span class="eyebrow">7 · register S7</span><h3>Reporting and cost</h3><p>Run manifest, published prompts and labels, cost per patent. This is what makes the pipeline reusable.</p><div class="meta"><span class="b paper">PAPER</span><span class="b claude">CLAUDE</span></div></a>
+      <a class="card" href="#questions"><span class="eyebrow">For the discussion</span><h3>Questions for Constanze and Nathan</h3><p>Seven open choices, each with the option I lean towards.</p><div class="meta"><span class="b ask">INPUT</span></div></a>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="stack prose">
+      <h2>Seven insights that shape the design</h2>
+      <p>These are the findings from the reading that most changed how the pipeline is built. Each ends with what it means for the design.</p>
+    </div>
+    <div class="insights">
+      <div class="insight"><h3>Accuracy alone does not make the map right</h3>
+        <p class="so">If LLM errors differ by country, country shares are biased even when overall accuracy is high. In one study, a plug-in estimate with 90% accurate labels had a 95% interval that covered the truth only about 40% of the time.</p>
+        <p class="refs">P24 Ludwig et al. 2026, pp. 18–20 · P25 Egami et al. 2023, Fig. 1</p>
+        <p class="then"><b>So</b>The hand-coded sample is used to correct the map, not only to score the LLM.</p></div>
+      <div class="insight"><h3>Where the field boundary sits changes the results</h3>
+        <p class="so">Existing delineations of the same technology overlap by as little as 3–12%. In our own data, counting by office of filing instead of applicant country moves the US from 11.6% to 25.9% of H01L/H10 families.</p>
+        <p class="refs">P07 Baruffaldi et al., Table 4.1 · own PATSTAT test, 3 Dec 2026</p>
+        <p class="then"><b>So</b>Every scope and counting rule is written down, sourced, and tested on a sample.</p></div>
+      <div class="insight"><h3>The main semiconductor class is too narrow and too coarse</h3>
+        <p class="so">Lithography, deposition and crystal growth sit mostly in G03F, C23C and C30B, outside H01L. Inside H01L, class codes cannot separate devices, process steps and packaging well: the classic knowledge-base study treats H01L as one single element.</p>
+        <p class="refs">taxonomy v0 check, 19 Oct · P31 Dibiaggio et al. 2014, Table 2 · P04 Chen &amp; Esposito · P10 Schmoch</p>
+        <p class="then"><b>So</b>A wider candidate set, and an LLM that classifies below the class-code level.</p></div>
+      <div class="insight"><h3>LLM labels move with prompt, run and model</h3>
+        <p class="so">The same model gives different answers to repeated identical calls, and changing only the prompt or model can flip the sign of a result. Agreement between prompts or models shows stability, not correctness.</p>
+        <p class="refs">P20 Camuffo et al. · P21 Carlson &amp; Burbano · P22 Pangakis et al. · P24 Section 4.4</p>
+        <p class="then"><b>So</b>Stability and correctness are measured and reported separately; the map is shown with a range across reasonable variants.</p></div>
+      <div class="insight"><h3>Humans and the LLM must code the same concept</h3>
+        <p class="so">LLM performance depends on a clear codebook. Refining the prompt on the same items that are later used for evaluation inflates the results.</p>
+        <p class="refs">P22 Pangakis et al., p. 5 · P21 Carlson &amp; Burbano, pp. 711–716</p>
+        <p class="then"><b>So</b>One codebook for coders and prompt; prompt development on a separate dev set; one documented refinement round.</p></div>
+      <div class="insight"><h3>Country can enter through the text</h3>
+        <p class="so">For Chinese families the abstract the LLM reads usually comes from a translated CNIPA record, for JP, TW and US mostly from US or WO records. Country and abstract source are entangled.</p>
+        <p class="refs">own PATSTAT extraction, 19 Oct · P06 Lerner et al., pp. 18–19 · P04 Chen &amp; Esposito, Fig. S3</p>
+        <p class="then"><b>So</b>No applicant or country in the prompt, and a same-family test that compares two abstracts of one invention.</p></div>
+      <div class="insight"><h3>The gap is the missing link between LLM error and conclusions</h3>
+        <p class="so">Recent LLM classifications of patents or documents either have no ground truth or only check face validity. One study shows that classifier choice shifts country rankings, but not why.</p>
+        <p class="refs">P23 Shvadron et al. 2026 (Research Policy) · P02 Emer et al. 2026 · P04 · P08 WIPO</p>
+        <p class="then"><b>So</b>Contribution: a documented pipeline plus a hand-coded test of whether its errors change the country map.</p></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="stack prose">
+      <h2>Core and optional</h2>
+      <p>To keep the thesis feasible, the core is one data source, one text field, one taxonomy, one country rule and one map. Everything else is optional and only done if the core is finished.</p>
+    </div>
+    <div class="tbl"><table>
+      <thead><tr><th>Part</th><th>Core</th><th>Optional extensions</th></tr></thead>
+      <tbody>
+        <tr><td>Data</td><td>PATSTAT 2024 Spring, DOCDB families, titles and English abstracts, 2015–2021 (2021 flagged as incomplete)</td><td>OpenAlex publications as a cross-check; full text or claims</td></tr>
+        <tr><td>Scope</td><td>Layered class + keyword rule, precision and recall checked on a sample</td><td>Science-linkage or embedding search to find missed patents</td></tr>
+        <tr><td>Taxonomy</td><td>Two levels, about 12 sub-technologies, material tags, adjacent bucket reported apart</td><td>Application tag (AI, RF, power, optical); node bins</td></tr>
+        <tr><td>Classification</td><td>One main prompt and model on all families, 3 repeat runs, audit set</td><td>Reasoning on/off, title-only, summary pre-step, ablations</td></tr>
+        <tr><td>Units</td><td>Country (applicant country, fractional)</td><td>Parent firm and organisation-level maps (needs Orbis/PitchBook)</td></tr>
+        <tr><td>Evaluation</td><td>Reliability, validity, effect on conclusions, corrected map</td><td>Same-family test at scale; co-occurrence measures; trade (BACI) linkage</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<!-- ============ 1 CANDIDATE SET ============ -->
+<section class="view" data-view="candidate-set" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">Stage 1 · register S1</span>
+    <h2>Candidate set: which patents enter the pipeline</h2>
+    <p class="prose">Goal: a set of patent families that contains nearly all semiconductor patents, even at the cost of some noise. The LLM later removes the noise, so missing patents here is worse than including too many.</p>
+  </div>
+  <div class="two" style="padding-top:20px">
+    <div class="panel">
+      <h3>What we do</h3>
+      <ol class="steps">
+        <li><b>Keyword dictionary v0</b> with a cited source for every term (industry reports, reviews, official technology lists), built by repeated search rounds until no new terms appear. <span class="b supc">SUP-C 28 Oct</span> <span class="b paper">PAPER</span> <span class="refs">R032 R053 R043</span></li>
+        <li><b>Three layers of inclusion</b>: (A) classes taken in full, H01L and H10; (B) process and memory classes taken only with a keyword match, e.g. G03F, C23C, C30B, H01J 37, G11C; (C) families outside these classes with at least three keywords from different groups. <span class="b paper">PAPER</span> <span class="refs">R038 (P07 OECD/Baruffaldi)</span></li>
+        <li><b>Pick layer B classes by a rule</b>, not by hand: rank classes by how many keyword hits they hold and how precise they are. <span class="b paper">PAPER</span> <span class="refs">R027 R033</span></li>
+        <li><b>Read a random sample of about 300 abstracts</b> from the set and report how many are relevant (precision) and, from a reference set, how many are found (recall). Practitioner benchmark: recall above 90% with precision above 70%. <span class="b paper">PAPER</span> <span class="refs">R026 R029 R052</span></li>
+        <li><b>Cross-check against published delineations</b> and report the overlap: the WIPO "semiconductors" field (H01L only), an LLM-built IPC list for semiconductors, and the class list derived from specialist semiconductor firms. <span class="b paper">PAPER</span> <span class="b claude">CLAUDE</span> <span class="refs">R040 R059 R020 R151</span></li>
+      </ol>
+      <div class="out">Output: candidate_set_v1 (family IDs + which layer brought each in) · inclusion_rules.md (one line per boundary case with its precedent)</div>
+    </div>
+    <div class="stack">
+      <div class="callout why"><h3>Why</h3><p>Our 19 Oct check showed that front-end process steps are thin inside H01L + H10. A Research Policy study of semiconductor firms (Nathan's suggestion) lists G03F, C23C, C30B and G11C as part of the semiconductor technology space. Existing delineations disagree a lot, so the rule must be explicit.</p><p class="refs">taxonomy v0 · P31 Table 2 · P07 Table 4.1</p></div>
+      <div class="callout"><h3>Input wanted</h3>
+        <p><b>Scope beyond H01L.</b> Process classes: I lean towards including them through layer B. Materials chemistry (photoresists, gases, CMP slurries), design and EDA software (G06F 30), MEMS (B81) and integrated photonics: I lean towards leaving them out of the core and naming them as a known gap.</p>
+        <p><b>Acceptance thresholds</b> for precision and recall of the candidate set.</p>
+        <p class="refs">R069 R084 R029 · Constanze and Nathan</p></div>
+      <div class="callout optbox"><h3>Optional</h3><ul class="plain"><li>Science-linkage check: patents citing semiconductor papers that the rules miss. <span class="refs">R041</span></li><li>Embedding search with short concept descriptions. <span class="refs">R047</span></li><li>Exclusion keywords in titles for clear false positives (e.g. fuel cells, displays). <span class="refs">R028</span></li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2 TAXONOMY ============ -->
+<section class="view" data-view="taxonomy" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">Stage 2 · register S2</span>
+    <h2>Taxonomy and codebook: what the map's rows are</h2>
+    <p class="prose">Goal: a set of sub-technologies that industry and policy readers recognise, that humans can code reliably from an abstract, and that is large enough per country to show differences.</p>
+  </div>
+  <div class="two" style="padding-top:20px">
+    <div class="panel">
+      <h3>What we do</h3>
+      <ol class="steps">
+        <li><b>Two levels.</b> Level 1 = value-chain stage (materials and wafers, front-end process, devices, back-end and packaging, equipment and metrology). Level 2 = about 12 sub-technologies from taxonomy v0 (e.g. lithography, deposition, power and wide-bandgap devices, memory, advanced packaging). <span class="b supc">SUP-C</span> <span class="b paper">PAPER</span> <span class="refs">R100 (Hosseinioun et al., suggested by Constanze) R131</span></li>
+        <li><b>Critical-material tags</b> as a separate field: gallium, silicon carbide, germanium, indium. They cut across process steps and devices and link to choke-point work. <span class="b ah">AH 19 Oct</span></li>
+        <li><b>Explicit "semiconductor, stage unclear" and "out of scope" labels</b>, so nothing is forced into a class. <span class="b paper">PAPER</span> <span class="refs">R048 R093</span></li>
+        <li><b>Adjacent bucket reported apart</b>: OLED and organic electronics, photovoltaics, thermoelectric and piezo devices. Together about a quarter of H01L + H10. <span class="b ah">AH 19 Oct</span> <span class="refs">R086</span></li>
+        <li><b>Crosswalk, not new classes</b>: each class is mapped to the CSET value-chain segments, the OECD segments and the US critical-technology subfields, so the map can be read against policy work. <span class="b claude">CLAUDE</span> <span class="refs">R068 R073 R083 R088</span></li>
+        <li><b>One codebook</b>: definition, typical terms, two examples and one near-miss per class. The same text is the coders' guide and the LLM's instructions, versioned together. <span class="b paper">PAPER</span> <span class="refs">R123 R008 R046</span></li>
+        <li><b>Check on the pilot sample</b> before freezing v1: counts per class and country, classes that almost always co-occur (unclear boundary). <span class="b paper">PAPER</span> <span class="refs">R061 R102</span></li>
+      </ol>
+      <div class="out">Output: taxonomy_v1.md + codebook_v1 (one file used by coders and prompt) + crosswalk table</div>
+    </div>
+    <div class="stack">
+      <div class="callout why"><h3>Why</h3><p>Categories should follow how the industry sees the field, not how class codes are cut. A two-level design lets the map be read broadly (where is a country strong along the value chain) and in detail, and it gives a natural two-step prompt.</p><p class="refs">P09 Trippe/WIPO, Section 8.3.5 · P12 CSET 2021 · P19 Hosseinioun et al.</p></div>
+      <div class="callout"><h3>Input wanted</h3>
+        <p><b>Fit with your ecosystem framing</b> (28 Oct): does a value-chain structure with material tags work for the questions in your lab?</p>
+        <p><b>Granularity</b>: should advanced packaging be split from conventional packaging, or SiC from GaN devices? Should materials be classes rather than tags?</p>
+        <p><b>Adjacent bucket</b>: is it fine to keep OLED, PV and H10N outside the core map?</p>
+        <p class="refs">taxonomy v0 open points 1–4 · Constanze</p></div>
+      <div class="callout optbox"><h3>Optional</h3><ul class="plain"><li>Application tag (AI accelerator, RF, power, optical). <span class="refs">R085</span></li><li>Embedding clusters of the candidate set to spot topics no class covers. <span class="refs">R016</span></li><li>LLM generator–critic step to stress-test class definitions. <span class="refs">R017</span></li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 3 CLASSIFICATION ============ -->
+<section class="view" data-view="classification" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">Stage 3 · register S3</span>
+    <h2>LLM classification: labelling every family</h2>
+    <p class="prose">Goal: one documented configuration that labels all families, with a per-family uncertainty signal, developed without touching the test data.</p>
+  </div>
+  <div class="two" style="padding-top:20px">
+    <div class="panel">
+      <h3>What we do</h3>
+      <ol class="steps">
+        <li><b>Input = title + English abstract only.</b> No applicant, country or office in the prompt, so any country effect must come through the text itself. Abstracts are a fair proxy for claims. <span class="b claude">CLAUDE</span> <span class="b paper">PAPER</span> <span class="refs">R105 R042</span></li>
+        <li><b>Fixed output format</b> (JSON): stage, sub-technology, material tags, in-scope flag, a short evidence phrase from the abstract. Invalid answers are re-asked and counted. <span class="b paper">PAPER</span> <span class="refs">R106 R022 R005</span></li>
+        <li><b>Develop on a dev set</b>: pilot families that are not in the gold sample. One refinement round, every configuration logged, the final choice made by smallest bias on the dev set. <span class="b claude">CLAUDE</span> <span class="refs">R122 R125 R116 R141</span></li>
+        <li><b>Prompt family</b>: 3–5 meaning-preserving prompt versions and 2 model families, used for the reliability tests on the gold sample. <span class="b paper">PAPER</span> <span class="refs">R103 R117</span></li>
+        <li><b>Full run</b>: one main configuration on all families, 3 runs each; modal label plus a consistency score (share of runs that agree). Low-consistency families go to a stronger model. <span class="b paper">PAPER</span> <span class="refs">R124 R011</span></li>
+        <li><b>Frozen audit set</b> of about 100 families, re-run whenever model, version or settings change; preset rule for when drift stops the run. <span class="b paper">PAPER</span> <span class="refs">R108</span></li>
+        <li><b>Baselines on the same families</b>: CPC-based labels and keyword-based labels, to show what the LLM adds. <span class="b supn">SUP-N (Miric et al.)</span> <span class="refs">R003 R031</span></li>
+      </ol>
+      <div class="out">Output: labels per family (modal label, consistency, model, prompt ID) · run manifest · cost and time per 1,000 families</div>
+    </div>
+    <div class="stack">
+      <div class="callout why"><h3>Why</h3><p>Identical calls can return different labels, and choosing prompts on the evaluation data flatters the results. Repeat runs give a cheap uncertainty flag without labels; the dev/test split keeps the evaluation honest.</p><p class="refs">P20 Camuffo et al., p. 16 · P22 Pangakis et al., Fig. 3 · P21 Carlson &amp; Burbano</p></div>
+      <div class="callout"><h3>Input wanted</h3>
+        <p><b>Budget and models.</b> The chair has no API budget. Plan: open model on the TUM server for the full run, a strong API model for the gold sample and the most uncertain 2–10% of families. Could your LLM credits cover the API part? I will send a cost estimate.</p>
+        <p><b>One-step or two-step prompt</b> (stage first, then sub-technology)? I lean towards testing both on the dev set.</p>
+        <p class="refs">R011 R131 · Constanze (credits), Nathan (cost question)</p></div>
+      <div class="callout optbox"><h3>Optional</h3><ul class="plain"><li>Reasoning mode on vs off. <span class="refs">R114</span></li><li>Title-only input as a cheap variant. <span class="refs">R120</span></li><li>Neutral one-sentence summary before classifying. <span class="refs">R132</span></li><li>Canary items that tempt the model into a wrong class. <span class="refs">R113</span></li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 4 COUNTRY ============ -->
+<section class="view" data-view="country" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">Stage 4 · register S5</span>
+    <h2>Country assignment: whose capability it is</h2>
+    <p class="prose">Goal: one transparent rule for attributing each family to countries, with robustness variants, because the rule alone can reorder the map.</p>
+  </div>
+  <div class="two" style="padding-top:20px">
+    <div class="panel">
+      <h3>What we do</h3>
+      <ol class="steps">
+        <li><b>Unit = DOCDB family</b>, counted once, by earliest filing year; 2021 flagged as incomplete. <span class="b paper">PAPER</span> <span class="refs">R055</span></li>
+        <li><b>Applicant country</b>, split fractionally when a family has applicants from several countries. <span class="b ah">AH</span></li>
+        <li><b>Fallback for missing country</b>: 38% of families lack applicant country, almost all Chinese filings; use the priority office, as in published work. <span class="b paper">PAPER</span> <span class="refs">R024</span></li>
+        <li><b>Never count by office of filing</b>: it rewards large patent markets. Our test moved the US from 11.6% to 25.9% and China from 38.7% to 26.9%. <span class="b paper">PAPER</span> <span class="b claude">CLAUDE</span> <span class="refs">R078</span></li>
+        <li><b>Robustness variants</b>: inventor country, and parent-firm headquarters where available, shown next to the main rule. <span class="b paper">PAPER</span> <span class="refs">R050 R072 R081</span></li>
+      </ol>
+      <div class="out">Output: family → country shares table, with the source of each country (applicant / priority office)</div>
+    </div>
+    <div class="stack">
+      <div class="callout why"><h3>Why</h3><p>Benchmarks use different attribution rules (headquarters, facility location, office of filing). Comparing a patent map to them only makes sense if the rule is stated and matched.</p><p class="refs">P14 Belfer CET Index · P16 SIA &amp; BCG 2024, Exhibit 2 · own test 3 Dec</p></div>
+      <div class="callout optbox"><h3>Optional (MIT side)</h3><ul class="plain"><li>Organisation-level map: name cleaning, subsidiaries aggregated to parents with a dated source. <span class="refs">R025 R155</span></li><li>Applicant type (foundry, IDM, equipment, materials, university). <span class="refs">R070 R036</span></li><li>Needs Orbis or PitchBook access, which I do not have yet.</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 5 GOLD SAMPLE ============ -->
+<section class="view" data-view="gold-sample" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">Stage 5 · register S4</span>
+    <h2>Gold sample: the human reference</h2>
+    <p class="prose">Goal: a random, weighted sample of families coded by people, used three ways: to measure LLM error, to compare with CPC and keyword baselines, and to correct the map.</p>
+  </div>
+  <div class="two" style="padding-top:20px">
+    <div class="panel">
+      <h3>What we do</h3>
+      <ol class="steps">
+        <li><b>600 families, 6 country strata × 100</b> (CN, KR, JP, US, TW, other), drawn at random with stored weights. Already built; coding paused until sign-off. <span class="b ah">AH</span> <span class="b claude">CLAUDE</span> <span class="refs">R004 R139 R146</span></li>
+        <li><b>Check the size first</b>: compute the expected error band of corrected shares per class and country with 100 per country, and flag classes too rare to estimate. <span class="b claude">CLAUDE</span> <span class="refs">R140 R128 R002</span></li>
+        <li><b>Two coders, blind</b> to each other and to the LLM, using the codebook. Agreement between the two humans is reported, hard cases are kept. <span class="b paper">PAPER</span> <span class="refs">R121</span></li>
+        <li><b>Adjudication after blind coding</b>; agreement reported before and after, so the LLM cannot pull the reference towards itself. <span class="b claude">CLAUDE</span> <span class="refs">R129 R150</span></li>
+        <li><b>Metrics</b> per class and per country: precision, recall and F1, plus results by abstract source office. <span class="b supn">SUP-N (Miric et al.)</span> <span class="refs">R001 R126 R013</span></li>
+      </ol>
+      <div class="out">Output: gold_labels (adjudicated) + inclusion probability per family · coder agreement · confusion matrices per country</div>
+    </div>
+    <div class="stack">
+      <div class="callout why"><h3>Why</h3><p>A trusted measurement exists in principle (an expert reading the abstract), so the LLM output cannot simply be defined as the truth. Studies show small random samples, around 100–250 items, are enough for a valid correction, which supports 100 per country.</p><p class="refs">P24 Ludwig et al., pp. 24–27 · P25 Egami et al., Table 3</p></div>
+      <div class="callout"><h3>Input wanted</h3>
+        <p><b>Design</b>: is 6 × 100 by country acceptable, or should rare classes be topped up?</p>
+        <p><b>Second coder</b>: could someone at MIT with semiconductor knowledge code (or part-code) the 600? My rough estimate is 15–20 hours per coder.</p>
+        <p><b>Dev/test split</b>: prompt development on the other pilot families, the 600 used once for the final test.</p>
+        <p class="refs">R128 R122 · Nathan (design), Constanze (coder)</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 6 EVALUATION ============ -->
+<section class="view" data-view="evaluation" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">Stage 6 · register S4 S6</span>
+    <h2>Evaluation and the map</h2>
+    <p class="prose">Goal: the sub-technology × country map, shown with its uncertainty, and three tests of the pipeline. The country-error question is exploratory, not a formal hypothesis. <span class="b ah">AH 19 Oct</span></p>
+  </div>
+  <div class="tbl" style="margin-top:20px"><table>
+    <thead><tr><th>Question</th><th>How we answer it</th><th>Origin</th><th>Refs</th></tr></thead>
+    <tbody>
+      <tr><td><b>Reliability</b><br>Is the labelling stable?</td><td>Agreement across prompts, repeat runs and two model families on the gold sample (kappa with confidence intervals). Item-level re-run check later in time.</td><td><span class="b paper">PAPER</span></td><td class="refs">R103 R136</td></tr>
+      <tr><td><b>Validity</b><br>Is it correct?</td><td>LLM vs adjudicated gold labels per class and country; CPC and keyword baselines on the same families. Reported separately from reliability.</td><td><span class="b supn">SUP-N</span> <span class="b paper">PAPER</span></td><td class="refs">R001 R003 R142</td></tr>
+      <tr><td><b>Effect on conclusions</b><br>Does the map change?</td><td>Country rankings and shares from CPC, keyword, naive LLM and corrected LLM maps; rank shifts and weighted count error; range across prompt and model variants; one-choice-at-a-time sensitivity table.</td><td><span class="b paper">PAPER</span></td><td class="refs">R009 R115 R118 R066</td></tr>
+      <tr><td><b>Country-error test</b> (exploratory)<br>Do errors differ by country?</td><td>Error rate and direction per country stratum; same-family test comparing labels from the CNIPA abstract and the US/WO abstract of the same invention.</td><td><span class="b ah">AH</span> <span class="b paper">PAPER</span></td><td class="refs">R023 R094 R124</td></tr>
+    </tbody>
+  </table></div>
+  <div class="two" style="padding-top:20px">
+    <div class="panel">
+      <h3>The map itself</h3>
+      <ol class="steps">
+        <li><b>Three versions side by side</b>: naive LLM shares, hand-coded-only shares (weighted gold sample), and corrected shares. <span class="b paper">PAPER</span> <span class="refs">R147</span></li>
+        <li><b>Correction</b>: subtract each country's average LLM error, estimated in the gold sample, from the LLM shares (simple version), or use design-based supervised learning, which handles the stratified weights directly. Bootstrap error bands. <span class="b paper">PAPER</span> <span class="refs">R138 R145</span></li>
+        <li><b>Indicators</b>: shares and counts, relative specialisation (RCA) and concentration (HHI) per class. No single composite score. <span class="b paper">PAPER</span> <span class="refs">R063 R075 R079</span></li>
+        <li><b>Plausibility checks</b>: compare with CSET and SIA/BCG market shares by headquarters (matching year), and check that power and optoelectronic devices show a different country mix from logic and memory, as trade data suggest. <span class="b claude">CLAUDE</span> <span class="refs">R071 R090 R097</span></li>
+        <li><b>Spot-check the largest cells</b>: read the families behind the biggest country × class numbers. <span class="b paper">PAPER</span> <span class="refs">R057</span></li>
+      </ol>
+      <div class="out">Output: map tables and figures (naive / gold-only / corrected) · reliability and validity tables · sensitivity table</div>
+    </div>
+    <div class="stack">
+      <div class="callout why"><h3>Why</h3><p>Once the map is corrected with the gold sample, every reasonable prompt and model variant aims at the same quantity, which also answers the worry that prompts were tuned to get a preferred result.</p><p class="refs">P24 Ludwig et al., p. 24 · P21 Carlson &amp; Burbano</p></div>
+      <div class="callout"><h3>Input wanted</h3>
+        <p><b>Which map is the main result?</b> I lean towards the corrected map as the main result and naive variants as sensitivity. Is this level of statistics what you expect in the lab, or is a simpler correction enough?</p>
+        <p class="refs">R144 · Constanze and Nathan</p></div>
+      <div class="callout optbox"><h3>Optional</h3><ul class="plain"><li>Co-occurrence of sub-technologies (complementarity) by country. <span class="refs">R154 R101</span></li><li>Patent capability next to trade dependence for gallium, germanium and SiC (BACI). <span class="refs">R076 R096</span></li><li>Correlation with OpenAlex publication counts. <span class="refs">R135</span></li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 7 REPORTING ============ -->
+<section class="view" data-view="reporting" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">Stage 7 · register S7 · runs alongside all stages</span>
+    <h2>Reporting and cost: making the pipeline reusable</h2>
+    <p class="prose">Goal: someone else can rerun the pipeline for another technology field, and a reader can see every choice that was made. This is what turns the work into a transferable method, in line with the request for a structured methodology from technology field to patents. <span class="b supc">SUP-C 6 Oct</span></p>
+  </div>
+  <div class="two" style="padding-top:20px">
+    <div class="panel">
+      <h3>What we do</h3>
+      <ol class="steps">
+        <li><b>Run manifest</b> for every run: prompt ID, label set version, model and version, settings, seeds, audit-set hash. <span class="b paper">PAPER</span> <span class="refs">R112 R107</span></li>
+        <li><b>Log of all configurations tried</b>, not only the chosen one. <span class="b paper">PAPER</span> <span class="refs">R116</span></li>
+        <li><b>One-page methods table</b> in the thesis; full search syntax and prompts in the appendix. <span class="b paper">PAPER</span> <span class="refs">R056</span></li>
+        <li><b>Publish</b> code, prompts, codebook and the hand-coded labels. <span class="b supn">SUP-N (Miric et al. do this)</span> <span class="refs">R006</span></li>
+        <li><b>Cost and time per 1,000 patents</b> for each model, answering the cost question. <span class="b supn">SUP-N</span> <span class="refs">R012</span></li>
+        <li><b>Versions and dates</b> of every policy list and data edition cited. <span class="b claude">CLAUDE</span> <span class="refs">R087 R060</span></li>
+      </ol>
+    </div>
+    <div class="stack">
+      <div class="callout why"><h3>Why</h3><p>LLMs change over months, and thesis runs span several. Without a manifest and an audit set, results cannot be reproduced or compared.</p><p class="refs">P20 Camuffo et al., App. A</p></div>
+      <div class="callout"><h3>Input wanted</h3><p><b>Framing</b>: pipeline as the main artifact plus its evaluation (a design-science framing). This is my suggestion and needs Nathan's view, since he asked for a theory contribution as well.</p><p class="refs">framing note 20 Oct · Nathan</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ QUESTIONS ============ -->
+<section class="view" data-view="questions" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">For the discussion</span>
+    <h2>Where I would like your input</h2>
+    <p class="prose">Ordered by how much they change the work. Each shows the option I currently lean towards, so a short yes or no is enough.</p>
+  </div>
+  <div class="qlist" style="padding-top:20px">
+    <div class="q"><h3>How wide is "semiconductor"?</h3><p class="lean">Lean: include process classes (lithography, deposition, crystal growth) through class + keyword rules; keep materials chemistry, design/EDA, MEMS and photonics out of the core as a named gap.</p><p class="who">Constanze and Nathan · <a href="#candidate-set">Candidate set</a></p></div>
+    <div class="q"><h3>Are OLED, PV and other H10N devices part of the map?</h3><p class="lean">Lean: report them as a separate adjacent bucket, outside the core map.</p><p class="who">Constanze · <a href="#taxonomy">Taxonomy</a></p></div>
+    <div class="q"><h3>Does a two-level value-chain taxonomy with material tags fit your ecosystem framing?</h3><p class="lean">Lean: yes, about 12 sub-technologies under 5 stages, mapped to CSET, OECD and US list segments. Open: split advanced packaging? SiC vs GaN?</p><p class="who">Constanze · <a href="#taxonomy">Taxonomy</a></p></div>
+    <div class="q"><h3>Is 600 families (6 countries × 100) with two coders the right validation?</h3><p class="lean">Lean: yes, with a size check per class first. Could an MIT colleague be the second coder?</p><p class="who">Nathan (design), Constanze (coder) · <a href="#gold-sample">Gold sample</a></p></div>
+    <div class="q"><h3>Can the LLM credits cover the strong-model runs?</h3><p class="lean">Lean: open model for the full run, API model only for the gold sample and the most uncertain families. Cost estimate to follow.</p><p class="who">Constanze · <a href="#classification">LLM classification</a></p></div>
+    <div class="q"><h3>Corrected map as the main result?</h3><p class="lean">Lean: corrected map as main result, naive variants as sensitivity. Is this the level of statistics you expect?</p><p class="who">Constanze and Nathan · <a href="#evaluation">Evaluation</a></p></div>
+    <div class="q"><h3>Country map only, or also firms?</h3><p class="lean">Lean: country map in the thesis; a parent-firm map as an MIT-side extension once data access works.</p><p class="who">Constanze · <a href="#country">Country</a></p></div>
+  </div>
+  <div class="section">
+    <h3>For Nathan, via the proposal</h3>
+    <ul class="plain prose">
+      <li>Sign-off on scope, taxonomy v1, the validation design and the dev/test split (core design steps).</li>
+      <li>Theory hook: measurement error that is correlated with the variable of interest biases conclusions, applied to technology mapping. Secondary link: knowledge-base studies treat H01L as one element; the taxonomy works below that level (P31).</li>
+      <li>Whether a design-science framing (pipeline as artifact + evaluation) is acceptable for the thesis.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ TIMELINE ============ -->
+<section class="view" data-view="timeline" hidden>
+  <div class="detail-head">
+    <span class="eyebrow">Proposed order of work · my suggestion, dates are targets</span>
+    <h2>Timeline</h2>
+    <p class="prose">Engineering and data preparation can run ahead; steps that need heavy manual effort (keyword review, hand-coding) start after the relevant sign-off. The aim is to arrive at MIT with labelled data and first maps.</p>
+  </div>
+  <div class="timeline" style="padding-top:20px">
+    <div class="phase"><span class="when">Dec 2026</span><h3>Agree the plan</h3><ul><li>Discuss this plan with Constanze</li><li>Proposal to Nathan with the design choices</li><li>Keyword dictionary v0 with sources</li><li>Size check for the gold sample</li></ul></div>
+    <div class="phase"><span class="when">Jan 2027</span><h3>Build the inputs</h3><ul><li>Candidate set v1 and its precision/recall check</li><li>Taxonomy v1 and codebook</li><li>Prompt development on the dev set</li><li>Cost estimate</li></ul></div>
+    <div class="phase"><span class="when">Feb 2027</span><h3>Label</h3><ul><li>Hand-code the 600 (two coders, after sign-off)</li><li>Full LLM run with repeat runs</li><li>Audit set frozen</li><li>Country table</li></ul></div>
+    <div class="phase mit"><span class="when">1 Mar – 11 Apr 2027 · MIT visit</span><h3>Evaluate and map</h3><ul><li>Reliability and validity results</li><li>Corrected map and effect on conclusions</li><li>Country-error test</li><li>Discuss results in person</li></ul></div>
+    <div class="phase"><span class="when">After the visit</span><h3>Write up</h3><ul><li>Thesis chapters</li><li>Publish code, prompts and labels</li><li>Optional extensions if time allows</li></ul></div>
+  </div>
+</section>
+</main>
+
+<nav class="pager" id="pager" aria-label="Previous and next"></nav>
+<footer>Sources: paper notes P01–P25 and P31, recommendations register R001–R155, PATSTAT checks from Oct–Dec 2026. Reference codes (R###) point to the register; paper codes (P##) to the reading list. Plan for discussion; wording is notes, not thesis text.</footer>
+</div>
+
+<script>
+(function(){
+  var order=["overview","candidate-set","taxonomy","classification","country","gold-sample","evaluation","reporting","questions","timeline"];
+  var names={"overview":"Overview","candidate-set":"1 Candidate set","taxonomy":"2 Taxonomy","classification":"3 LLM classification","country":"4 Country","gold-sample":"5 Gold sample","evaluation":"6 Evaluation and map","reporting":"7 Reporting and cost","questions":"Questions","timeline":"Timeline"};
+  function show(){
+    var h=(location.hash||"").replace("#","");
+    if(order.indexOf(h)<0) h="overview";
+    document.querySelectorAll(".view").forEach(function(v){v.hidden=v.getAttribute("data-view")!==h;});
+    document.querySelectorAll("nav.views a").forEach(function(a){
+      if(a.getAttribute("href")==="#"+h) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current");
+    });
+    var i=order.indexOf(h), p=document.getElementById("pager"), html="";
+    html+= i>0 ? '<a href="#'+order[i-1]+'">← '+names[order[i-1]]+'</a>' : '<span></span>';
+    html+= i<order.length-1 ? '<a href="#'+order[i+1]+'">'+names[order[i+1]]+' →</a>' : '<span></span>';
+    p.innerHTML=html;
+    if(window.__routed) window.scrollTo(0,0);
+    window.__routed=true;
+  }
+  window.addEventListener("hashchange",show);
+  show();
+})();
+</script>
+</body>
+</html>
